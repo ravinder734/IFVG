@@ -131,6 +131,7 @@ WARMUP_CANDLES = 20
 SWING_LOOKBACK = 40
 SWING_STRENGTH = 3
 MIN_TARGET_PTS = 20
+MIN_RR = 1.0  # target distance must be >= 1R vs mid-FVG SL
 IFVG_FWD_SCAN = 30
 
 INDEX_SECURITY = _dc.get_index_security_ids(["NIFTY", "BANKNIFTY"])
@@ -709,6 +710,7 @@ class IFVGEngine:
         side = sig["side"]
         trig_idx = sig["trig_idx"]
         entry = sig["entry_spot"]
+        sl_spot = sig.get("sl_spot")
         if structural_target is not None:
             pdh, pdl = self._prev_day_hilo(candles)
             tgt, src = structural_target(
@@ -719,6 +721,9 @@ class IFVGEngine:
                 pdl=pdl,
                 min_dist=MIN_TARGET_PTS,
                 lookback=SWING_LOOKBACK * 2,
+                sl_spot=sl_spot,
+                min_rr=MIN_RR,
+                strength=SWING_STRENGTH,
             )
             if tgt is not None:
                 # Optional ML score for logging only
@@ -731,14 +736,23 @@ class IFVGEngine:
                 return round(float(tgt), 2), src
             # fall through to swing fallback
 
+        # Fallback: nearest swing still beyond entry with min_dist + R:R
         if side == "CE":
             sw = find_swing_high(candles, trig_idx, SWING_LOOKBACK, SWING_STRENGTH)
             if sw is not None and sw >= entry + MIN_TARGET_PTS:
-                return round(sw, 2), "SWING"
+                if sl_spot is None:
+                    return round(sw, 2), "SWING"
+                risk = entry - sl_spot
+                if risk > 0 and (sw - entry) / risk >= MIN_RR:
+                    return round(sw, 2), "SWING"
         else:
             sw = find_swing_low(candles, trig_idx, SWING_LOOKBACK, SWING_STRENGTH)
             if sw is not None and sw <= entry - MIN_TARGET_PTS:
-                return round(sw, 2), "SWING"
+                if sl_spot is None:
+                    return round(sw, 2), "SWING"
+                risk = sl_spot - entry
+                if risk > 0 and (entry - sw) / risk >= MIN_RR:
+                    return round(sw, 2), "SWING"
         return None, None
 
     def _exit_ltp(self, sec_id, candle):

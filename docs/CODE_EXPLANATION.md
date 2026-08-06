@@ -41,13 +41,18 @@ SL = C2 body extreme:
 
 Exit when the spot candle **touches** SL (`low <= SL` for CE, `high >= SL` for PE).
 
-### Target
+### Target (side-aware + R:R)
 
-Nearest structural level beyond entry (≥ `MIN_TARGET_PTS` = 20):
+Nearest **unmitigated** structural level beyond entry (≥ `MIN_TARGET_PTS` = 20)
+that also clears **min R:R = 1.0** vs mid-FVG SL:
 
-`OB | FVG | BSL | SSL | PDH | PDL | GapFill`
+| Side | Valid magnets |
+|------|----------------|
+| **CE** | BSL, Bearish OB, unfilled BearFVG / GapFill, PDH |
+| **PE** | SSL, Bullish OB, unfilled BullFVG / GapFill, PDL |
 
-If the structural resolver is unavailable, fall back to swing high/low pivots.
+If the structural resolver is unavailable, fall back to swing high/low pivots
+with the same min-distance + R:R gates.
 
 ### Session controls
 

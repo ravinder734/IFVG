@@ -21,6 +21,7 @@ from ifvg_target import (  # noqa: E402
     find_fvgs as tgt_find_fvgs,
     resolve_target,
     stop_loss_from_middle,
+    collect_structural_candidates,
 )
 import dhan_client as dc  # noqa: E402
 
@@ -169,18 +170,138 @@ class TestStructuralTarget(unittest.TestCase):
     def test_resolve_target_ce_uses_pdh(self):
         candles = [_c(100 + i, 101 + i, 99 + i, 100.5 + i, i * 5) for i in range(30)]
         tgt, src = resolve_target(
-            candles, "CE", entry=110.0, pdh=150.0, pdl=80.0, min_dist=5
+            candles,
+            "CE",
+            entry=110.0,
+            pdh=150.0,
+            pdl=80.0,
+            min_dist=5,
+            sl_spot=100.0,
+            min_rr=1.0,
         )
         self.assertIsNotNone(tgt)
         self.assertGreater(tgt, 110.0)
+        self.assertEqual(src, "PDH")
 
     def test_min_dist_filters(self):
         candles = [_c(100, 101, 99, 100, 0)]
         tgt, src = resolve_target(
-            candles, "CE", entry=149.0, pdh=150.0, pdl=80.0, min_dist=5
+            candles,
+            "CE",
+            entry=149.0,
+            pdh=150.0,
+            pdl=80.0,
+            min_dist=5,
+            sl_spot=140.0,
+            min_rr=0,
         )
         # PDH only 1pt away — filtered by min_dist=5
         self.assertIsNone(tgt)
+
+    def test_ce_ignores_pdl_and_ssl_style_levels(self):
+        # Only PDL below — must not become a CE target
+        candles = [_c(100, 101, 99, 100, 0)]
+        tgt, src = resolve_target(
+            candles,
+            "CE",
+            entry=110.0,
+            pdh=None,
+            pdl=80.0,
+            min_dist=5,
+            sl_spot=100.0,
+            min_rr=1.0,
+        )
+        self.assertIsNone(tgt)
+
+    def test_pe_uses_pdl_not_pdh(self):
+        candles = [_c(100, 101, 99, 100, 0)]
+        tgt, src = resolve_target(
+            candles,
+            "PE",
+            entry=110.0,
+            pdh=150.0,
+            pdl=80.0,
+            min_dist=5,
+            sl_spot=120.0,
+            min_rr=1.0,
+        )
+        self.assertEqual(tgt, 80.0)
+        self.assertEqual(src, "PDL")
+
+    def test_rr_gate_rejects_close_target(self):
+        # PDH 25pts above, SL 50pts below → R:R = 0.5 < 1.0 → reject
+        candles = [_c(100, 101, 99, 100, 0)]
+        tgt, src = resolve_target(
+            candles,
+            "CE",
+            entry=100.0,
+            pdh=125.0,
+            pdl=50.0,
+            min_dist=5,
+            sl_spot=50.0,
+            min_rr=1.0,
+        )
+        self.assertIsNone(tgt)
+
+    def test_rr_gate_accepts_1r(self):
+        # PDH 50pts above, SL 50pts below → R:R = 1.0 → accept
+        candles = [_c(100, 101, 99, 100, 0)]
+        tgt, src = resolve_target(
+            candles,
+            "CE",
+            entry=100.0,
+            pdh=150.0,
+            pdl=40.0,
+            min_dist=5,
+            sl_spot=50.0,
+            min_rr=1.0,
+        )
+        self.assertEqual(tgt, 150.0)
+        self.assertEqual(src, "PDH")
+
+    def test_ce_prefers_nearest_valid_bsl(self):
+        # Build a clear swing high (BSL) at 130, then PDH farther at 200
+        candles = []
+        for i, h in enumerate([100, 110, 120, 130, 120, 110, 105]):
+            candles.append(_c(h - 1, h, h - 2, h - 0.5, i * 5))
+        # Continue with flat candles so pivot is confirmed and not mitigated above 130
+        for j in range(7, 20):
+            candles.append(_c(104, 106, 103, 105, j * 5))
+        tgt, src = resolve_target(
+            candles,
+            "CE",
+            entry=105.0,
+            pdh=200.0,
+            pdl=50.0,
+            min_dist=5,
+            lookback=80,
+            sl_spot=95.0,
+            min_rr=1.0,
+            strength=2,
+        )
+        self.assertIsNotNone(tgt)
+        self.assertLess(tgt, 200.0)  # nearer than PDH
+        self.assertIn(src, ("BSL", "PDH", "OB", "FVG", "GapFill"))
+
+    def test_mitigated_bsl_skipped(self):
+        # Swing high then price trades through it → mitigated, only PDH remains
+        candles = []
+        for i, h in enumerate([100, 110, 120, 130, 120, 110, 105, 140]):
+            candles.append(_c(h - 1, h, h - 2, h - 0.5, i * 5))
+        for j in range(8, 16):
+            candles.append(_c(135, 138, 134, 136, j * 5))
+        tgt, src = resolve_target(
+            candles,
+            "CE",
+            entry=136.0,
+            pdh=180.0,
+            min_dist=5,
+            sl_spot=120.0,
+            min_rr=1.0,
+            strength=2,
+        )
+        self.assertEqual(src, "PDH")
+        self.assertEqual(tgt, 180.0)
 
 
 class TestCapitalSizing(unittest.TestCase):
