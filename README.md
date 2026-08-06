@@ -37,5 +37,5 @@ python -m unittest tests.test_ifvg_strategy -v
 | CE entry | BearFVG (C1.low > C3.high) + later green close above C2 body top |
 | PE entry | BullFVG (C3.low > C1.high) + later red close below C2 body bottom |
 | SL | Mid-FVG candle (C2) body — CE: body low, PE: body high (touch exits) |
-| Target | Nearest OB / FVG / BSL / SSL / PDH / PDL / GapFill (≥ 20 pts) |
+| Target | Side-aware unmitigated structure (≥ 20 pts, ≥ 1R vs mid-FVG SL): CE→BSL/BearOB/BearFVG/PDH; PE→SSL/BullOB/BullFVG/PDL |
 | Risk | 1 open trade/symbol; force flat 15:20 IST |
