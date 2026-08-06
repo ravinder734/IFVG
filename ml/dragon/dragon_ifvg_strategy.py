@@ -651,15 +651,26 @@ class IFVGEngine:
         )
         clear_status()
         self.feed = None
+        self._ws_poll_fallback = False  # True while WS unhealthy (temporary)
         if self._use_ws:
             try:
                 from features.ws_feed import WSPriceFeed
 
                 self.feed = WSPriceFeed(
-                    DHAN_CLIENT_ID, DHAN_ACCESS_TOKEN, on_tick=self._on_ws_tick
+                    DHAN_CLIENT_ID,
+                    DHAN_ACCESS_TOKEN,
+                    on_tick=self._on_ws_tick,
+                    on_status=self._on_ws_status,
+                    base_delay=1.0,
+                    max_delay=60.0,
+                    stale_after=20.0,
                 )
+                self.feed.watch_spot(SYMBOL)
+                spot_sid = INDEX_SECURITY.get(SYMBOL)
+                if spot_sid:
+                    self.feed.subscribe(spot_sid)
                 self.feed.start()
-                log.info("WS feed starting — live prices via WebSocket")
+                log.info("WS feed starting — live prices via WebSocket (auto-reconnect)")
             except Exception as e:
                 log.error("WS feed init failed: %s — falling back to poll-only", e)
                 self.feed = None
@@ -669,6 +680,37 @@ class IFVGEngine:
         self._cached_expiry = nearest_expiry()
         self._expiry_refreshed = False
         log.info("Startup cache: expiry=%s lot=%s", self._cached_expiry, LOT_SIZE)
+
+    def _on_ws_status(self, status: str):
+        """WS supervisor status: connected | disconnected | reconnecting."""
+        if status == "connected":
+            log.info("WS status=connected — resuming WS-primary candles")
+            self._ws_poll_fallback = False
+            if self.feed:
+                self.feed.mark_session_ok()
+        elif status == "disconnected":
+            log.warning("WS status=disconnected — enabling REST poll fallback")
+            self._ws_poll_fallback = True
+        elif status == "reconnecting":
+            log.warning("WS status=reconnecting (backoff in progress)")
+            self._ws_poll_fallback = True
+
+    def _ws_healthy(self) -> bool:
+        if not self._use_ws or not self.feed:
+            return False
+        healthy = self.feed.is_healthy()
+        # Stale connection while still "connected" → treat as fallback
+        if not healthy and not self._ws_poll_fallback:
+            log.warning(
+                "WS stale (%.1fs since tick) — temporary REST poll fallback",
+                self.feed.seconds_since_tick(),
+            )
+            self._ws_poll_fallback = True
+        elif healthy and self._ws_poll_fallback:
+            log.info("WS healthy again — leaving REST poll fallback")
+            self._ws_poll_fallback = False
+            self.feed.mark_session_ok()
+        return healthy
 
     def _ensure_session(self):
         """Clear consumed FVG zones when the trading day rolls over."""
@@ -805,6 +847,14 @@ class IFVGEngine:
     def _on_ws_tick(self, sid: str, price: float):
         """Event-driven: fires on every WS tick — builds candle when WS is primary."""
         if not self._use_ws:
+            return
+        # If we were in poll fallback but ticks resumed, reclaim WS-primary
+        if self._ws_poll_fallback and self.feed and self.feed.is_connected():
+            self._ws_poll_fallback = False
+            if self.feed:
+                self.feed.mark_session_ok()
+        if self._ws_poll_fallback:
+            # REST poll owns candle building during disconnect; still cache LTP via feed
             return
         if not self._market_open():
             return
@@ -1003,16 +1053,20 @@ class IFVGEngine:
                     if candle:
                         self._close_trade(candle, "FORCE_CLOSE_3:20")
 
-                # When WS is primary, poll loop only refreshes mark / force-exit.
-                # When poll-only (or WS down), poll builds candles via REST.
-                if not self._use_ws:
+                # Candle source:
+                #  - poll-only mode, OR
+                #  - WS preferred but currently unhealthy → temporary REST fallback
+                # When WS healthy, ticks build candles; loop only refreshes marks.
+                use_rest_candles = (not self._use_ws) or (
+                    self._use_ws and not self._ws_healthy()
+                )
+                if use_rest_candles:
                     ltp = get_spot_ltp(SYMBOL)
                     if ltp:
                         closed = self.cb.push(ltp, datetime.datetime.now())
                         if closed:
                             self.on_candle_close(closed)
                 else:
-                    # Keep option mark fresh even if no new candle yet
                     if self.trade.active:
                         ltp = self.option_ltp(self.trade.sec_id) or get_option_ltp(
                             self.trade.sec_id
