@@ -1,0 +1,2 @@
+# Minimal deps for the IFVG strategy package (offline tests need requests).
+requests>=2.28.0
