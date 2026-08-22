@@ -1,0 +1,22 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+
+# Runtime artifacts
+ml/dragon/logs/
+data/live_signals/*.json
+data/live_signals/*.flag
+data/live_signals/*.txt
+data/volrix/*.csv
+data/volrix/*.json
+!data/volrix/README.md
+*.log
+.env
+
+# IDE
+.idea/
+.vscode/
+.DS_Store

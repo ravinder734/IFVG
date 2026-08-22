@@ -1,0 +1,18 @@
+[Unit]
+Description=IFVG paper engine (%i)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=root
+WorkingDirectory=/opt/ifvg
+EnvironmentFile=/opt/ifvg/.env
+ExecStart=/opt/ifvg/.venv/bin/python /opt/ifvg/ml/dragon/dragon_ifvg_strategy.py --symbol %i --paper --poll-only
+Restart=on-failure
+RestartSec=10
+KillSignal=SIGTERM
+TimeoutStopSec=20
+
+[Install]
+WantedBy=multi-user.target
