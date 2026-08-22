@@ -111,11 +111,25 @@ try:
     DHAN_ACCESS_TOKEN = S.DHAN_ACCESS_TOKEN
     DASHBOARD_CAPITAL_URL = S.DASHBOARD_CAPITAL_URL
     DEFAULT_CAPITAL_FALLBACK = S.DEFAULT_CAPITAL_FALLBACK
+    LIVE_TRADING_ENABLED = getattr(S, "LIVE_TRADING_ENABLED", False)
+    MAX_DAILY_LOSS_PTS = getattr(S, "MAX_DAILY_LOSS_PTS", 80.0)
+    MAX_TRADES_PER_DAY = getattr(S, "MAX_TRADES_PER_DAY", 3)
+    MIN_RR = getattr(S, "IFVG_MIN_RR", 1.0)
+    MIN_TARGET_PTS = getattr(S, "IFVG_MIN_TARGET_PTS", 20)
+    MIN_GAP_PTS = getattr(S, "IFVG_MIN_GAP_PTS", 0.0)
+    _le = getattr(S, "IFVG_LAST_ENTRY", "15:00")
 except Exception:  # pragma: no cover
     DHAN_CLIENT_ID = os.getenv("DHAN_CLIENT_ID", "")
     DHAN_ACCESS_TOKEN = os.getenv("DHAN_ACCESS_TOKEN", "")
     DASHBOARD_CAPITAL_URL = "http://localhost:8000/api/capital"
     DEFAULT_CAPITAL_FALLBACK = 50000.0
+    LIVE_TRADING_ENABLED = os.getenv("I_UNDERSTAND_LIVE_TRADING", "").strip() == "1"
+    MAX_DAILY_LOSS_PTS = float(os.getenv("MAX_DAILY_LOSS_PTS", "80"))
+    MAX_TRADES_PER_DAY = int(os.getenv("MAX_TRADES_PER_DAY", "3"))
+    MIN_RR = float(os.getenv("IFVG_MIN_RR", "1.0"))
+    MIN_TARGET_PTS = float(os.getenv("IFVG_MIN_TARGET_PTS", "20"))
+    MIN_GAP_PTS = float(os.getenv("IFVG_MIN_GAP_PTS", "0"))
+    _le = os.getenv("IFVG_LAST_ENTRY", "15:00")
     try:
         DHAN_ACCESS_TOKEN = open(
             os.path.join(DATA_DIR, "dhan_token.txt")
@@ -130,14 +144,16 @@ CANDLE_TF_MIN = 5
 WARMUP_CANDLES = 20
 SWING_LOOKBACK = 40
 SWING_STRENGTH = 3
-MIN_TARGET_PTS = 20
-MIN_RR = 1.0  # target distance must be >= 1R vs mid-FVG SL
-IFVG_FWD_SCAN = 30
+IFVG_FWD_SCAN = 20
+try:
+    hh, mm = [int(x) for x in str(_le).split(":")[:2]]
+    LAST_ENTRY_TIME = datetime.time(hh, mm)
+except Exception:
+    LAST_ENTRY_TIME = datetime.time(14, 30)
 
 INDEX_SECURITY = _dc.get_index_security_ids(["NIFTY", "BANKNIFTY"])
 
 MARKET_OPEN = datetime.time(9, 15)
-LAST_ENTRY_TIME = datetime.time(15, 0)
 FORCE_EXIT_TIME = datetime.time(15, 20)
 MARKET_CLOSE = datetime.time(15, 30)
 
@@ -621,6 +637,8 @@ class IFVGEngine:
         self.cb = CandleBuilder(CANDLE_TF_MIN)
         self.trade = Trade()
         self.consumed_zones = set()
+        self.daily_pnl_pts = 0.0
+        self.daily_trades = 0
         self._session_date = None  # reset consumed zones per day
         self.last_trade_side = None
         self._stop = threading.Event()
@@ -725,6 +743,8 @@ class IFVGEngine:
             self.consumed_zones.clear()
             self._session_date = today
             self._expiry_refreshed = False
+            self.daily_pnl_pts = 0.0
+            self.daily_trades = 0
 
     def _prev_day_hilo(self, candles):
         today = datetime.date.today()
@@ -895,7 +915,15 @@ class IFVGEngine:
         opt = self._exit_ltp(self.trade.sec_id, candle)
         place_order(self.trade.sec_id, self.trade.qty, "SELL", opt)
         sec_id = self.trade.sec_id
+        entry_spot = self.trade.entry_spot
+        side = self.trade.side
         self.trade.close(opt, reason)
+        if candle and entry_spot:
+            move = candle["close"] - entry_spot
+            if side == "PE":
+                move = -move
+            self.daily_pnl_pts = getattr(self, "daily_pnl_pts", 0.0) + float(move)
+            self.daily_trades = getattr(self, "daily_trades", 0) + 1
         if self.feed and sec_id:
             try:
                 self.feed.unsubscribe(sec_id)
@@ -954,6 +982,13 @@ class IFVGEngine:
         if now_t >= LAST_ENTRY_TIME:
             return
 
+        if getattr(self, "daily_trades", 0) >= MAX_TRADES_PER_DAY:
+            log.info("  daily trade cap reached (%s)", MAX_TRADES_PER_DAY)
+            return
+        if getattr(self, "daily_pnl_pts", 0.0) <= -abs(MAX_DAILY_LOSS_PTS):
+            log.info("  daily loss halt (%.1f pts)", self.daily_pnl_pts)
+            return
+
         # Only scan FVGs from today's session (09:15 onwards)
         today = datetime.date.today()
         sess_idx = next(
@@ -966,6 +1001,10 @@ class IFVGEngine:
         )
         sig = detect_ifvg_signal(candles, self.consumed_zones, session_start_idx=sess_idx)
         if not sig:
+            return
+        gap = abs(float(sig["ifvg_high"]) - float(sig["ifvg_low"]))
+        if gap < MIN_GAP_PTS:
+            log.info("  skip tiny FVG gap=%.1f < %.1f", gap, MIN_GAP_PTS)
             return
 
         target, target_src = self.resolve_target(candles, sig)
@@ -1082,6 +1121,12 @@ class IFVGEngine:
 
 
 if __name__ == "__main__":
+    if not PAPER and not LIVE_TRADING_ENABLED:
+        log.error(
+            "Live mode refused. Paper is default. Set I_UNDERSTAND_LIVE_TRADING=1 "
+            "after reviewing backtests and paper results."
+        )
+        sys.exit(2)
     engine = IFVGEngine()
 
     def _term(sig, frame):
