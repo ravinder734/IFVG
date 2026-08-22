@@ -41,9 +41,15 @@ python -m backtest.analyze --symbol BANKNIFTY
 python -m backtest.analyze --symbol NIFTY --csv data/volrix/nifty.csv
 ```
 
-See `docs/RESEARCH.md` for the 59-session Yahoo stand-in (Volrix files were not
-in the repo). Strict filters reduced BankNifty chop versus the unfiltered rules,
-but **holdout did not confirm a live edge**. Paper-trade on the VPS first.
+See `docs/VOLRIX_MCP.md` for connecting Volrix in Cursor (`.cursor/mcp.json` →
+`https://mcp.volrix.ai/mcp`, OAuth). Fetch tests cover **2025-01-01 → today**:
+
+```bash
+python -m unittest tests.test_volrix_mcp -v
+# after OAuth:
+export VOLRIX_ACCESS_TOKEN='…'
+python -m backtest.fetch_volrix --symbols BANKNIFTY,NIFTY
+```
 
 ## Paper on Hostinger
 
@@ -59,5 +65,5 @@ module in this repo is a **paper stub** until you wire the real Dhan SDK.
 ## Tests
 
 ```bash
-python -m unittest tests.test_ifvg_strategy tests.test_ws_feed tests.test_backtest -v
+python -m unittest tests.test_ifvg_strategy tests.test_ws_feed tests.test_backtest tests.test_volrix_mcp -v
 ```
