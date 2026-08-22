@@ -1,0 +1,17 @@
+---
+description: Restrict Volrix MCP data and backtests to Jan 2025 through the latest available session
+alwaysApply: true
+---
+
+# Volrix allowed date window
+
+Volrix NIFTY catalog is wider (from 2019-02-11). Do **not** use that full range.
+
+For every Volrix call (`data`, `day_data`, `run_backtest`, analysis, and similar):
+
+- **start:** `2025-01-01`
+- **end:** today (UTC calendar date), or the last session Volrix actually has if today is not in the catalog (currently NIFTY v2 last day is `2026-08-21`)
+- Never request dates before `2025-01-01`
+- Never request dates after the allowed end
+
+If a tool requires `start_date` / `end_date` (or `start` / `end`), always pass this window. If the user asks for a shorter range inside it, use the shorter range. If they ask for anything outside it, refuse and stay inside this window.
