@@ -117,6 +117,8 @@ try:
     MIN_RR = getattr(S, "IFVG_MIN_RR", 1.0)
     MIN_TARGET_PTS = getattr(S, "IFVG_MIN_TARGET_PTS", 20)
     MIN_GAP_PTS = getattr(S, "IFVG_MIN_GAP_PTS", 0.0)
+    MIN_C2_BODY_PTS = getattr(S, "IFVG_MIN_C2_BODY_PTS", 0.0)
+    _fe = getattr(S, "IFVG_FIRST_ENTRY", "09:45")
     _le = getattr(S, "IFVG_LAST_ENTRY", "15:00")
 except Exception:  # pragma: no cover
     DHAN_CLIENT_ID = os.getenv("DHAN_CLIENT_ID", "")
@@ -129,6 +131,8 @@ except Exception:  # pragma: no cover
     MIN_RR = float(os.getenv("IFVG_MIN_RR", "1.0"))
     MIN_TARGET_PTS = float(os.getenv("IFVG_MIN_TARGET_PTS", "20"))
     MIN_GAP_PTS = float(os.getenv("IFVG_MIN_GAP_PTS", "0"))
+    MIN_C2_BODY_PTS = float(os.getenv("IFVG_MIN_C2_BODY_PTS", "0"))
+    _fe = os.getenv("IFVG_FIRST_ENTRY", "09:45")
     _le = os.getenv("IFVG_LAST_ENTRY", "15:00")
     try:
         DHAN_ACCESS_TOKEN = open(
@@ -149,7 +153,12 @@ try:
     hh, mm = [int(x) for x in str(_le).split(":")[:2]]
     LAST_ENTRY_TIME = datetime.time(hh, mm)
 except Exception:
-    LAST_ENTRY_TIME = datetime.time(14, 30)
+    LAST_ENTRY_TIME = datetime.time(13, 30)
+try:
+    hh, mm = [int(x) for x in str(_fe).split(":")[:2]]
+    FIRST_ENTRY_TIME = datetime.time(hh, mm)
+except Exception:
+    FIRST_ENTRY_TIME = datetime.time(9, 45)
 
 INDEX_SECURITY = _dc.get_index_security_ids(["NIFTY", "BANKNIFTY"])
 
@@ -979,6 +988,8 @@ class IFVGEngine:
                 self.trade.update_mark(ltp)
             return  # one trade at a time — no new entries
 
+        if now_t < FIRST_ENTRY_TIME:
+            return
         if now_t >= LAST_ENTRY_TIME:
             return
 
@@ -1005,6 +1016,11 @@ class IFVGEngine:
         gap = abs(float(sig["ifvg_high"]) - float(sig["ifvg_low"]))
         if gap < MIN_GAP_PTS:
             log.info("  skip tiny FVG gap=%.1f < %.1f", gap, MIN_GAP_PTS)
+            return
+        c2 = candles[sig["mid_idx"]]
+        c2_body = abs(c2["close"] - c2["open"])
+        if c2_body < MIN_C2_BODY_PTS:
+            log.info("  skip weak C2 body=%.1f < %.1f", c2_body, MIN_C2_BODY_PTS)
             return
 
         target, target_src = self.resolve_target(candles, sig)

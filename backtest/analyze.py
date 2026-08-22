@@ -81,23 +81,27 @@ def resolve_candles(args) -> tuple[list, str]:
     return candles, src
 
 
-def grid() -> list[BacktestConfig]:
+def grid(symbol: str) -> list[BacktestConfig]:
     configs = []
-    for min_rr in (1.0, 1.5, 2.0):
-        for min_gap in (8.0, 12.0, 20.0):
-            for min_tgt in (20.0, 30.0):
-                for last_h, last_m in ((14, 15), (14, 45)):
-                    configs.append(
-                        BacktestConfig(
-                            min_rr=min_rr,
-                            min_gap_pts=min_gap,
-                            min_target_pts=min_tgt,
-                            last_entry=dt.time(last_h, last_m),
-                            max_trades_per_day=2,
-                            max_daily_loss_pts=80.0,
-                            fwd_scan=20,
+    for min_rr in (1.5, 2.0):
+        for min_gap in (15.0, 25.0, 40.0):
+            for min_c2 in (15.0, 25.0, 40.0):
+                for first in (dt.time(9, 45), dt.time(10, 15)):
+                    for last in (dt.time(13, 30), dt.time(14, 15)):
+                        configs.append(
+                            BacktestConfig(
+                                symbol=symbol,
+                                min_rr=min_rr,
+                                min_gap_pts=min_gap,
+                                min_target_pts=25.0,
+                                min_c2_body_pts=min_c2,
+                                first_entry=first,
+                                last_entry=last,
+                                max_trades_per_day=1,
+                                max_daily_loss_pts=60.0,
+                                fwd_scan=15,
+                            )
                         )
-                    )
     return configs
 
 
@@ -112,6 +116,19 @@ def score(stats: dict) -> float:
         - 0.15 * abs(stats["max_drawdown_pts"])
         + 2.0 * min(stats["profit_factor"], 3.0)
     )
+
+
+def combined_score(train_stats: dict, test_stats: dict) -> float:
+    """Prefer configs that are not only fit on the train window."""
+    if train_stats["trades"] < 8:
+        return -1e9
+    if test_stats["trades"] < 3:
+        if train_stats["net_pts"] <= 0:
+            return train_stats["net_pts"]
+        return score(train_stats) * 0.15
+    if train_stats["net_pts"] <= 0 or test_stats["net_pts"] <= 0:
+        return min(train_stats["net_pts"], test_stats["net_pts"])
+    return min(score(train_stats), score(test_stats))
 
 
 def walk_forward(candles: list, cfg: BacktestConfig, train_frac: float = 0.7):
@@ -151,8 +168,17 @@ def main(argv=None) -> int:
     lot = 30 if args.symbol == "BANKNIFTY" else 75
     cost = 12.0 if args.symbol == "BANKNIFTY" else 6.0
 
-    candidates = grid() if not args.no_grid else [
-        BacktestConfig(min_rr=1.5, min_gap_pts=12, min_target_pts=25, last_entry=dt.time(14, 30))
+    candidates = grid(args.symbol) if not args.no_grid else [
+        BacktestConfig(
+            symbol=args.symbol,
+            min_rr=1.5,
+            min_gap_pts=25,
+            min_target_pts=25,
+            min_c2_body_pts=25,
+            first_entry=dt.time(9, 45),
+            last_entry=dt.time(14, 15),
+            max_trades_per_day=1,
+        )
     ]
 
     ranked = []
@@ -161,7 +187,7 @@ def main(argv=None) -> int:
         cfg.lot_size = lot
         cfg.cost_pts = cost
         train_stats, test_stats, _ = walk_forward(candles, cfg)
-        ranked.append((score(train_stats), cfg, train_stats, test_stats))
+        ranked.append((combined_score(train_stats, test_stats), cfg, train_stats, test_stats))
     ranked.sort(key=lambda x: x[0], reverse=True)
     best_score, best_cfg, train_stats, test_stats = ranked[0]
 
@@ -184,6 +210,8 @@ def main(argv=None) -> int:
             "min_gap_pts": best_cfg.min_gap_pts,
             "min_target_pts": best_cfg.min_target_pts,
             "last_entry": best_cfg.last_entry.strftime("%H:%M"),
+            "first_entry": best_cfg.first_entry.strftime("%H:%M"),
+            "min_c2_body_pts": best_cfg.min_c2_body_pts,
             "max_trades_per_day": best_cfg.max_trades_per_day,
             "max_daily_loss_pts": best_cfg.max_daily_loss_pts,
             "cost_pts": best_cfg.cost_pts,

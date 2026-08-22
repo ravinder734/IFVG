@@ -41,7 +41,9 @@ python -m backtest.analyze --symbol BANKNIFTY
 python -m backtest.analyze --symbol NIFTY --csv data/volrix/nifty.csv
 ```
 
-Reports: `data/reports/<symbol>_ifvg_report.json`
+See `docs/RESEARCH.md` for the 59-session Yahoo stand-in (Volrix files were not
+in the repo). Strict filters reduced BankNifty chop versus the unfiltered rules,
+but **holdout did not confirm a live edge**. Paper-trade on the VPS first.
 
 ## Paper on Hostinger
 

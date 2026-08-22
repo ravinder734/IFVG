@@ -58,9 +58,11 @@ class BacktestConfig:
     min_target_pts: float = 25.0
     min_gap_pts: float = 12.0
     last_entry: dt.time = dt.time(14, 30)
+    first_entry: dt.time = dt.time(9, 45)
     force_exit: dt.time = dt.time(15, 20)
     warmup: int = 20
     fwd_scan: int = 20
+    min_c2_body_pts: float = 15.0
     cost_pts: float = 12.0
     lots: int = 1
     lot_size: int = 30
@@ -190,6 +192,8 @@ def _run(candles: List[dict], cfg: BacktestConfig) -> BacktestResult:
             continue
         if tclock > cfg.last_entry:
             continue
+        if tclock < cfg.first_entry:
+            continue
         if daily_trades >= cfg.max_trades_per_day:
             continue
         if daily_pts <= -abs(cfg.max_daily_loss_pts):
@@ -201,6 +205,11 @@ def _run(candles: List[dict], cfg: BacktestConfig) -> BacktestResult:
         if not sig:
             continue
         if _gap_size(sig) < cfg.min_gap_pts:
+            result.skipped_tiny_gap += 1
+            continue
+        mid = window[sig["mid_idx"]]
+        c2_body = abs(mid["close"] - mid["open"])
+        if c2_body < cfg.min_c2_body_pts:
             result.skipped_tiny_gap += 1
             continue
 
