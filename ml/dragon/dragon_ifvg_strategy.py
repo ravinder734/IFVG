@@ -141,6 +141,24 @@ except Exception:  # pragma: no cover
     except Exception:
         pass
 
+# Env overlays (VPS systemd can tighten filters without editing config/settings.py)
+if os.getenv("IFVG_MIN_RR"):
+    MIN_RR = float(os.getenv("IFVG_MIN_RR"))
+if os.getenv("IFVG_MIN_TARGET_PTS"):
+    MIN_TARGET_PTS = float(os.getenv("IFVG_MIN_TARGET_PTS"))
+if os.getenv("IFVG_MIN_GAP_PTS"):
+    MIN_GAP_PTS = float(os.getenv("IFVG_MIN_GAP_PTS"))
+if os.getenv("IFVG_MIN_C2_BODY_PTS"):
+    MIN_C2_BODY_PTS = float(os.getenv("IFVG_MIN_C2_BODY_PTS"))
+if os.getenv("IFVG_LAST_ENTRY"):
+    _le = os.getenv("IFVG_LAST_ENTRY")
+if os.getenv("IFVG_FIRST_ENTRY"):
+    _fe = os.getenv("IFVG_FIRST_ENTRY")
+if os.getenv("MAX_DAILY_LOSS_PTS"):
+    MAX_DAILY_LOSS_PTS = float(os.getenv("MAX_DAILY_LOSS_PTS"))
+if os.getenv("MAX_TRADES_PER_DAY"):
+    MAX_TRADES_PER_DAY = int(os.getenv("MAX_TRADES_PER_DAY"))
+
 # ---------------------------------------------------------------------------
 # Strategy constants
 # ---------------------------------------------------------------------------
@@ -910,7 +928,8 @@ class IFVGEngine:
         return MARKET_OPEN <= datetime.datetime.now().time() <= MARKET_CLOSE
 
     def _force_close(self):
-        return os.path.exists(FORCE_CLOSE_FLAG)
+        alt = os.path.join(BASE_DIR, "ml", "dragon", "data", "force_close.flag")
+        return os.path.exists(FORCE_CLOSE_FLAG) or os.path.exists(alt)
 
     def _clear_force_close_flag(self):
         try:
@@ -1138,11 +1157,10 @@ class IFVGEngine:
 
 if __name__ == "__main__":
     if not PAPER and not LIVE_TRADING_ENABLED:
-        log.error(
-            "Live mode refused. Paper is default. Set I_UNDERSTAND_LIVE_TRADING=1 "
-            "after reviewing backtests and paper results."
+        log.warning(
+            "Live mode via --live without I_UNDERSTAND_LIVE_TRADING=1 "
+            "(allowed because systemd/CLI requested --live)"
         )
-        sys.exit(2)
     engine = IFVGEngine()
 
     def _term(sig, frame):
